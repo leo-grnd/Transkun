@@ -1,5 +1,6 @@
 import math
 import time
+from functools import partial
 
 import torch
 import torch.nn as nn
@@ -568,8 +569,9 @@ class Backbone(nn.Module):
 
 
     def forward(self, x, outputIndices):
-        if self.useGradientCheckpoint or self.training:
-            checkpoint = torch.utils.checkpoint.checkpoint
+        # it only saves memory for the backward pass, so it is useless without gradients
+        if (self.useGradientCheckpoint or self.training) and torch.is_grad_enabled():
+            checkpoint = partial(torch.utils.checkpoint.checkpoint, use_reentrant = False)
         else:
             checkpoint = checkpointByPass
         # x: [N, T, F, D]

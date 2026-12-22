@@ -729,9 +729,14 @@ class TransKun(torch.nn.Module):
     def transcribe(self, x, stepInSecond = None, segmentSizeInSecond = None, discardSecondHalf=False, mergeIncompleteEvent = True):
 
 
-        if stepInSecond is None and segmentSizeInSecond is None:
+        if stepInSecond is None:
             stepInSecond = self.segmentHopSizeInSecond
+        if segmentSizeInSecond is None:
             segmentSizeInSecond = self.segmentSizeInSecond
+
+        if not 0 < stepInSecond <= segmentSizeInSecond:
+            raise ValueError("the segment hop size ({}s) must be positive and not larger than the segment size ({}s)".format(
+                stepInSecond, segmentSizeInSecond))
 
         x= x.transpose(-1,-2)
 

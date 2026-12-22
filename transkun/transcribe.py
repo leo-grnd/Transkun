@@ -1,4 +1,8 @@
 import argparse
+import json
+import os
+import subprocess
+import sys
 
 from .Data import writeMidi
 import torch
@@ -7,22 +11,54 @@ import numpy as np
 from .Util import computeParamSize
 
 
+def runTool(command, path):
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True)
+    except FileNotFoundError:
+        raise RuntimeError("{} was not found. Reading audio requires ffmpeg, which includes it: "
+                           "install it from https://ffmpeg.org and make sure it is in the PATH".format(command[0])) from None
+
+    if result.returncode != 0:
+        message = result.stderr.decode(errors="replace").strip()
+        raise RuntimeError("cannot read {}: {}".format(path, message))
+
+    return result.stdout
+
+
 def readAudio(path,  normalize= True):
-    import pydub
-    audio = pydub.AudioSegment.from_mp3(path)
-    y = np.array(audio.get_array_of_samples())
-    y = y.reshape(-1, audio.channels)
+    """
+    Read any audio format supported by ffmpeg.
+    returns the sampling rate, and the samples as 16 bit audio with shape [nSample, nChannel]
+    """
+    path = os.fspath(path)
+    if not os.path.isfile(path):
+        raise FileNotFoundError("audio file not found: {}".format(path))
+
+    info = runTool(["ffprobe", "-v", "error", "-select_streams", "a:0",
+                    "-show_entries", "stream=sample_rate,channels", "-of", "json", "-i", path], path)
+    streams = json.loads(info).get("streams")
+    if not streams:
+        raise RuntimeError("no audio in {}".format(path))
+
+    fs = int(streams[0]["sample_rate"])
+    nChannel = int(streams[0]["channels"])
+
+    data = runTool(["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0",
+                    "-acodec", "pcm_s16le", "-f", "s16le", "-"], path)
+    y = np.frombuffer(data, dtype="<i2").reshape(-1, nChannel)
+    if len(y) == 0:
+        raise RuntimeError("no audio in {}".format(path))
+
     if normalize:
         y =  np.float32(y)/2**15
-    return audio.frame_rate, y
+    return fs, y
 
 
 def main():
 
-    import pkg_resources
-
-    defaultWeight =  (pkg_resources.resource_filename(__name__, "pretrained/2.0.pt"))
-    defaultConf =  (pkg_resources.resource_filename(__name__, "pretrained/2.0.conf"))
+    pretrainedDir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pretrained")
+    defaultWeight = os.path.join(pretrainedDir, "2.0.pt")
+    defaultConf = os.path.join(pretrainedDir, "2.0.conf")
 
     argumentParser = argparse.ArgumentParser()
     argumentParser.add_argument("audioPath", help = "path to the input audio file")
@@ -37,6 +73,17 @@ def main():
 
     path = args.weight
     device = args.device
+    audioPath = args.audioPath
+    outPath = args.outPath
+
+    # find these problems before the long computation
+    if not os.path.isdir(os.path.dirname(os.path.abspath(outPath))):
+        sys.exit("transkun: the output folder does not exist: {}".format(os.path.dirname(outPath)))
+
+    try:
+        fs, audio= readAudio(audioPath)
+    except (OSError, RuntimeError) as e:
+        sys.exit("transkun: {}".format(e))
 
     # TODO fix the conf
     confPath = args.conf
@@ -64,12 +111,7 @@ def main():
     model.eval()
 
 
-    audioPath = args.audioPath
-    outPath = args.outPath
     torch.set_grad_enabled(False)
-
-
-    fs, audio= readAudio(audioPath)
 
 
     if(fs != model.fs):
@@ -85,7 +127,14 @@ def main():
     x = torch.from_numpy(audio).to(device)
 
 
-    notesEst = model.transcribe(x, stepInSecond=args.segmentHopSize, segmentSizeInSecond=args.segmentSize, discardSecondHalf=False)
+    # options that are not given are left to the model, which knows its own defaults
+    segmentOptions = {"stepInSecond": args.segmentHopSize, "segmentSizeInSecond": args.segmentSize}
+    segmentOptions = {k: v for k, v in segmentOptions.items() if v is not None}
+
+    try:
+        notesEst = model.transcribe(x, discardSecondHalf=False, **segmentOptions)
+    except ValueError as e:
+        sys.exit("transkun: {}".format(e))
 
     outputMidi = writeMidi(notesEst)
     outputMidi.write(outPath)

@@ -21,7 +21,7 @@ def segmentStart(idx):
     return idx*STEP - PAD
 
 
-def transcribeScripted(events, duration):
+def transcribeScripted(events, duration, **options):
     """
     events: {segment index: [(pitch, start, end, hasOnset, hasOffset)]}, in absolute time
     """
@@ -38,8 +38,21 @@ def transcribeScripted(events, duration):
     model = SimpleNamespace(fs=FS, hopSize=HOP, windowSize=4096, targetMIDIPitch=[PEDAL, 60],
                             segmentHopSizeInSecond=8, segmentSizeInSecond=16,
                             transcribeFrames=transcribeFrames)
-    result = TransKun.transcribe(model, torch.zeros(int(duration*FS), 1))
+    result = TransKun.transcribe(model, torch.zeros(int(duration*FS), 1), **options)
     return [(n.pitch, round(n.start, 3), round(n.end, 3)) for n in result]
+
+
+def test_segment_options_can_be_given_separately():
+    event = (60, 1.0, 2.0, True, True)
+    # the values that are not given come from the model: a hop of 8 s and a size of 16 s
+    assert transcribeScripted({0: [event]}, 20, stepInSecond=8) == [event[:3]]
+    assert transcribeScripted({0: [event]}, 20, segmentSizeInSecond=16) == [event[:3]]
+
+
+@pytest.mark.parametrize("options", [{"stepInSecond": 20}, {"segmentSizeInSecond": 4}, {"stepInSecond": 0}])
+def test_segment_options_must_be_consistent(options):
+    with pytest.raises(ValueError, match="hop size"):
+        transcribeScripted({}, 20, **options)
 
 
 def test_events_get_absolute_times():

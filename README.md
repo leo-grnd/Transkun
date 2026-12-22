@@ -18,6 +18,8 @@ This repo contains code for following papers for transcribing expressive piano p
 pip3 install transkun
 ```
 
+Reading audio files requires [ffmpeg](https://ffmpeg.org), which has to be in the `PATH`. Any format that it supports can be transcribed: mp3, wav, flac, m4a, ogg...
+
 The pip package provides a quick command for transcribing piano performance audio into midi:
 
 ```bash
@@ -174,6 +176,12 @@ This command will generate train.pt, dev.pt, test.pt in the outputPath.
 
 ## Training
 
+Training needs a few more packages, run this command in a copy of this repo:
+
+```bash
+pip3 install -e ".[train]"
+```
+
 After generating the metadata files, we can perform training using the dataset. During training, the audio waveforms will be fetched directly from the original .wav files.
 
 Firstly, generate a config template file for the model.:
@@ -233,7 +241,7 @@ This command can also be used directly as the command line script 'transkunEval'
 
 ### Ploting the empirical cumulative distribution function to visualize the onset/offset accuracy
 
-Use the following script to plot the ECDF curve for onset/offset deviations:
+Use the following script to plot the ECDF curve for onset/offset deviations. It needs matplotlib and seaborn, which are installed with `pip3 install -e ".[plot]"`:
 
 ```bash
 usage: plotDeviation.py [-h] [--labels [LABELS ...]] [--offset] [--T T] [--output [OUTPUT]] [--noDisplay] [--cumulative] [--absolute] [--targetPitch TARGETPITCH]
