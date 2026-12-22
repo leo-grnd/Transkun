@@ -8,6 +8,7 @@ from .Util import *
 import torch.distributed as dist
 from .Evaluation import *
 from .LayersTransformer import *
+from .Stitching import joinSegments
 from collections import defaultdict
 
 
@@ -750,9 +751,9 @@ class TransKun(torch.nn.Module):
         nSample = x.shape[-1]
         
 
-        eventsAll= []
+        # the events of each segment with the time at which it begins
+        segments = []
 
-        eventsByType= defaultdict(list)
         startFrameIdx = math.floor(padTimeBegin*self.fs/self.hopSize)
         startPos = [startFrameIdx]* len(self.targetMIDIPitch)
         # startPos =None
@@ -783,7 +784,8 @@ class TransKun(torch.nn.Module):
             # # print(startPos)
             # startPos = None
             if discardSecondHalf:
-                onsetBound = stepSize
+                # in frames, as the positions of the events
+                onsetBound = stepSize//self.hopSize
             else:
                 onsetBound = None
 
@@ -805,45 +807,9 @@ class TransKun(torch.nn.Module):
                 # print(e.start, e.end, e.pitch, e.hasOnset, e.hasOffset)
 
 
-            for e in curEvents:
-                if mergeIncompleteEvent:
-                    if len(eventsByType[e.pitch])>0:
-                        last_e = eventsByType[e.pitch][-1]
+            segments.append((beginTime, curEvents))
 
-                        # test if e overlap with the last event 
-                        if e.start < last_e.end:
-
-
-                            if e.hasOnset: #and e.hasOffset:
-                                eventsByType[e.pitch][-1] = e
-                            else:
-                                # merge two events
-                                eventsByType[e.pitch][-1].hasOffset = e.hasOffset
-                                eventsByType[e.pitch][-1].end = max(e.end, last_e.end)
-                                # eventsByType[e.pitch][-1].end = max(e.end, last_e.end)
-
-                            continue
-
-
-                if e.hasOnset:
-                    eventsByType[e.pitch].append(e)
-            
-
-
-            eventsAll.extend(curEvents)
-
-        # handling incomplete events in the last segment
-        for eventType in eventsByType:
-            if len(eventsByType[eventType])>0:
-                eventsByType[eventType][-1].hasOffset = True
-
-        # flatten all events
-        eventsAll = sum(eventsByType.values(), [])
-
-
-
-        # post filtering
-        eventsAll = [n for n in eventsAll if n.hasOffset]
+        eventsAll = joinSegments(segments, mergeIncompleteEvent)
 
         eventsAll = resolveOverlapping(eventsAll)
 
