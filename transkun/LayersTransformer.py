@@ -401,14 +401,19 @@ class ScaledInnerProductIntervalScorer(nn.Module):
 
         self.lengthScaling = lengthScaling
 
-    def forward(self, ctx):
-
-
+    def project(self, ctx):
+        """ the vectors from which all scores are computed """
         q, k, diag = (self.map(ctx)).split([self.size*self.expansionFactor,
             self.size*self.expansionFactor, 1], dim = -1)
 
         # print(q.std(), k.std(), b.std())
         q = q/math.sqrt(q.shape[-1])
+
+        return q, k, diag
+
+    def forward(self, ctx):
+
+        q, k, diag = self.project(ctx)
 
         # part1 innerproduct
         S = torch.einsum("iped, ipbd-> ipeb", q, k)

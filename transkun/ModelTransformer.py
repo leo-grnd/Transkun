@@ -149,8 +149,9 @@ class TransKun(torch.nn.Module):
 
                 
 
-    def processFramesBatch(self, framesBatch):
-        
+    def computeContext(self, framesBatch):
+        """ the output of the network, with shape [nBatch, nSym, nStep, size] """
+
         nBatch = framesBatch.shape[0]
         # nChannel = framesBatch.shape[1]
         # print(framesBatch.shape)
@@ -175,6 +176,13 @@ class TransKun(torch.nn.Module):
 
 
         ctx = self.backbone(featuresBatch, outputIndices = torch.tensor(self.targetMIDIPitch, device = featuresBatch.device))
+
+        return ctx
+
+
+    def processFramesBatch(self, framesBatch):
+
+        ctx = self.computeContext(framesBatch)
 
         # construct pairwise score matrix
 
@@ -538,7 +546,6 @@ class TransKun(torch.nn.Module):
     def transcribeFrames(self,framesBatch, forcedStartPos= None, velocityCriteron = "hamming", onsetBound = None, lastFrameIdx = None):
         device = framesBatch.device
         nBatch=  framesBatch.shape[0]
-        crfBatch, ctxBatch = self.processFramesBatch(framesBatch)
         nSymbols = len(self.targetMIDIPitch)
         nFrame = framesBatch.shape[-2]
 
@@ -546,8 +553,14 @@ class TransKun(torch.nn.Module):
             lastFrameIdx = nFrame-1
 
 
-
-        path = crfBatch.decode(forcedStartPos = forcedStartPos, forward=False)
+        if device.type == "cpu" and self.useInnerProductScorer and self.scorer.lengthScaling == "linear":
+            # same result, without the table of all scores that is slow to fill and to read on a CPU
+            ctxBatch = self.computeContext(framesBatch)
+            q, k, diag = [_.flatten(0,1) for _ in self.scorer.project(ctxBatch)]
+            path = CRF.decodeInnerProduct(q, k, diag.squeeze(-1), forcedStartPos = forcedStartPos)
+        else:
+            crfBatch, ctxBatch = self.processFramesBatch(framesBatch)
+            path = crfBatch.decode(forcedStartPos = forcedStartPos, forward=False)
 
         assert(nSymbols*nBatch == len(path))
 

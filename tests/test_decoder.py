@@ -1,11 +1,18 @@
 """
 The semi-CRF decoder must return the best set of non-overlapping intervals.
-It is checked against a slow but simple search written independently.
+It is checked against a slow but simple search written independently, and the
+decoder used on the CPU is checked against the original one.
 """
+import subprocess
+import sys
+
 import pytest
 import torch
 
-from transkun.CRF import NeuralSemiCRFInterval
+import transkun.CRF
+from transkun.CRF import NeuralSemiCRFInterval, decodeInnerProduct
+from transkun.LayersTransformer import ScaledInnerProductIntervalScorer
+from transkun.ModelTransformer import ModelConfig, TransKun
 
 
 def randomScore(T, nBatch, seed, bias=0.0):
@@ -91,3 +98,127 @@ def test_tracks_do_not_affect_each_other():
     together = NeuralSemiCRFInterval(score, noise).decode()
     alone = [NeuralSemiCRFInterval(score[:, :, i:i+1], noise[:, i:i+1]).decode()[0] for i in range(6)]
     assert together == alone
+
+
+def randomVectors(T, nTrack, seed, size=16):
+    gen = torch.Generator().manual_seed(seed)
+    q, k = [torch.randn(nTrack, T, size, generator=gen) for _ in range(2)]
+    # smoother over time than pure noise, to get events of various lengths
+    k = -k.cumsum(1)/8
+    return q, k, torch.randn(nTrack, T, generator=gen)
+
+
+def scoreTable(q, k, diag):
+    """ the table used by the original decoder, [end][begin][track] """
+    T = q.shape[1]
+    frames = torch.arange(T)
+    table = torch.einsum("ped, pbd -> peb", q, k)*(frames.unsqueeze(1)-frames.unsqueeze(0)).abs()
+    return (table+torch.diag_embed(diag)).permute(1, 2, 0).contiguous()
+
+
+def decodeOriginal(q, k, diag, starts=None):
+    T = q.shape[1]
+    return NeuralSemiCRFInterval(scoreTable(q, k, diag), torch.zeros(T-1, len(q))).decode(forcedStartPos=starts)
+
+
+@pytest.mark.parametrize("T", [2, 3, 63, 64, 65, 66, 129, 200])
+def test_light_decoder_gives_the_same_result(T):
+    vectors = randomVectors(T, 12, seed=T)
+    expected = decodeOriginal(*vectors)
+    assert sum(map(len, expected)) > 0
+    assert decodeInnerProduct(*vectors) == expected
+
+    starts = torch.randint(0, T, (12,), generator=torch.Generator().manual_seed(T)).tolist()
+    assert decodeInnerProduct(*vectors, forcedStartPos=starts) == decodeOriginal(*vectors, starts)
+
+
+@pytest.mark.parametrize("blockSize", [1, 7, 64, 1000])
+def test_light_decoder_does_not_depend_on_the_block_size(blockSize):
+    vectors = randomVectors(150, 6, seed=0)
+    assert decodeInnerProduct(*vectors, blockSize=blockSize) == decodeOriginal(*vectors)
+
+
+def test_light_decoder_with_ties():
+    # small integers give exact scores, and many equal solutions
+    gen = torch.Generator().manual_seed(0)
+    q, k = [torch.randint(-1, 2, (20, 80, 3), generator=gen).float() for _ in range(2)]
+    diag = torch.randint(-1, 2, (20, 80), generator=gen).float()
+    assert decodeInnerProduct(q, k, diag) == decodeOriginal(q, k, diag)
+
+
+def test_light_decoder_without_any_event():
+    q = torch.ones(3, 90, 4)
+    assert decodeInnerProduct(q, -q, -torch.ones(3, 90)) == [[], [], []]
+
+
+def test_light_decoder_with_a_single_frame():
+    q = torch.ones(2, 1, 4)
+    assert decodeInnerProduct(q, q, torch.tensor([[1.0], [-1.0]])) == [[(0, 0)], []]
+
+
+def test_scorer_matches_its_projection():
+    torch.manual_seed(0)
+    scorer = ScaledInnerProductIntervalScorer(8, 2)
+    ctx = torch.randn(2, 5, 30, 8)
+    table, _ = scorer(ctx)
+    q, k, diag = [v.flatten(0, 1) for v in scorer.project(ctx)]
+    assert torch.allclose(table.flatten(-2, -1), scoreTable(q, k, diag.squeeze(-1)), atol=1e-5)
+
+
+def smallModel():
+    torch.manual_seed(0)
+    conf = ModelConfig()
+    conf.baseSize, conf.nHead, conf.nLayers, conf.nExtraWins = 8, 2, 1, 1
+    model = TransKun(conf).eval()
+    # a model that is not trained would not find any event
+    model.scorer.map[0].weight.data *= 20
+    return model
+
+
+@torch.no_grad()
+def test_transcribeFrames_uses_the_same_intervals_as_the_original_decoder(monkeypatch):
+    model = smallModel()
+    frames = torch.randn(2, 2, 100, 4096)
+    starts = [0, 30, 99]*60
+    expected = model.processFramesBatch(frames)[0].decode(forcedStartPos=starts)
+    assert sum(map(len, expected)) > 100
+
+    seen = []
+
+    def record(*args, **kwargs):
+        seen.append(decodeInnerProduct(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(transkun.CRF, "decodeInnerProduct", record)
+    notes, lastP = model.transcribeFrames(frames, forcedStartPos=starts)
+    assert seen == [expected]
+    assert [len(n) for n in notes] == [sum(map(len, expected[:90])), sum(map(len, expected[90:]))]
+
+    # the original decoder is still used elsewhere, and gives the same notes
+    model.scorer.lengthScaling = "other"
+    model.processFramesBatch = lambda frames: (type("Original", (), {"decode": lambda self, **k: expected})(), model.computeContext(frames))
+    again, lastAgain = model.transcribeFrames(frames, forcedStartPos=starts)
+    assert len(seen) == 1 and lastAgain == lastP
+    assert [[str(n) for n in batch] for batch in again] == [[str(n) for n in batch] for batch in notes]
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+@pytest.mark.parametrize("name", ["viterbiBackward", "viterbi", "computeLogZ", "forward_backward"])
+def test_functions_give_the_same_result_when_compiled(name):
+    # they are only compiled on the versions of Python where it is supported
+    module = sys.modules["transkun.CRF.NeuralSemiCRFInterval"]
+    source = getattr(module, name)
+    compiled = source if isinstance(source, torch.jit.ScriptFunction) else torch.jit.script(source)
+    score, noise = randomScore(40, 6, seed=5)
+
+    result, expected = compiled(score, noise), source(score, noise)
+    if isinstance(expected, list):
+        assert result == expected
+    else:
+        assert all(torch.equal(a, b) for a, b in zip(result, expected))
+
+
+def test_import_without_warning():
+    command = [sys.executable, "-W", "error::FutureWarning", "-c", "import transkun.transcribe"]
+    result = subprocess.run(command, capture_output=True, text=True, cwd=transkun.__path__[0]+"/..")
+    assert result.returncode == 0, result.stderr
