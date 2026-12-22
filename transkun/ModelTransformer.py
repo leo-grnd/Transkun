@@ -149,7 +149,7 @@ class TransKun(torch.nn.Module):
 
                 
 
-    def computeContext(self, framesBatch):
+    def computeContext(self, framesBatch, posEmbedCache = None):
         """ the output of the network, with shape [nBatch, nSym, nStep, size] """
 
         nBatch = framesBatch.shape[0]
@@ -175,14 +175,14 @@ class TransKun(torch.nn.Module):
         # now with shape [nBatch* nAudioChannel, nStep, NFreq, nChannel]
 
 
-        ctx = self.backbone(featuresBatch, outputIndices = torch.tensor(self.targetMIDIPitch, device = featuresBatch.device))
+        ctx = self.backbone(featuresBatch, outputIndices = torch.tensor(self.targetMIDIPitch, device = featuresBatch.device), posEmbedCache = posEmbedCache)
 
         return ctx
 
 
-    def processFramesBatch(self, framesBatch):
+    def processFramesBatch(self, framesBatch, posEmbedCache = None):
 
-        ctx = self.computeContext(framesBatch)
+        ctx = self.computeContext(framesBatch, posEmbedCache)
 
         # construct pairwise score matrix
 
@@ -514,7 +514,6 @@ class TransKun(torch.nn.Module):
         symIdx_all = []
         scatterIdx_all = []
         device = ctxBatch.device
-        T = ctxBatch.shape[-2]
 
         for idx, curIntervals in enumerate(intervalsBatch):
             nIntervals =len(sum(curIntervals, []))
@@ -527,8 +526,8 @@ class TransKun(torch.nn.Module):
                 indices = torch.tensor(sum(curIntervals, []), dtype =torch.long, device = device)
                 # print(len(symIdx), len(indices[:,0]))
 
-                ctx_a = ctxBatch[idx].flatten(0,1).index_select(dim = 0, index = indices[:, 0]+ symIdx*T)
-                ctx_b = ctxBatch[idx].flatten(0,1).index_select(dim = 0, index = indices[:, 1]+ symIdx*T)
+                ctx_a = ctxBatch[idx][symIdx, indices[:, 0]]
+                ctx_b = ctxBatch[idx][symIdx, indices[:, 1]]
 
                 ctx_a_all.append(ctx_a)
                 ctx_b_all.append(ctx_b)
@@ -543,7 +542,7 @@ class TransKun(torch.nn.Module):
 
 
 
-    def transcribeFrames(self,framesBatch, forcedStartPos= None, velocityCriteron = "hamming", onsetBound = None, lastFrameIdx = None):
+    def transcribeFrames(self,framesBatch, forcedStartPos= None, velocityCriteron = "hamming", onsetBound = None, lastFrameIdx = None, posEmbedCache = None):
         device = framesBatch.device
         nBatch=  framesBatch.shape[0]
         nSymbols = len(self.targetMIDIPitch)
@@ -555,11 +554,11 @@ class TransKun(torch.nn.Module):
 
         if device.type == "cpu" and self.useInnerProductScorer and self.scorer.lengthScaling == "linear":
             # same result, without the table of all scores that is slow to fill and to read on a CPU
-            ctxBatch = self.computeContext(framesBatch)
+            ctxBatch = self.computeContext(framesBatch, posEmbedCache)
             q, k, diag = [_.flatten(0,1) for _ in self.scorer.project(ctxBatch)]
             path = CRF.decodeInnerProduct(q, k, diag.squeeze(-1), forcedStartPos = forcedStartPos)
         else:
-            crfBatch, ctxBatch = self.processFramesBatch(framesBatch)
+            crfBatch, ctxBatch = self.processFramesBatch(framesBatch, posEmbedCache)
             path = crfBatch.decode(forcedStartPos = forcedStartPos, forward=False)
 
         assert(nSymbols*nBatch == len(path))
@@ -758,6 +757,7 @@ class TransKun(torch.nn.Module):
         # x = (x-x.mean())/(x.std()+1e-8)
 
         padTimeBegin = (segmentSizeInSecond-stepInSecond)
+        audioEnd = math.ceil(padTimeBegin*self.fs)+ x.shape[-1]
 
         x = F.pad(x, (math.ceil(padTimeBegin*self.fs), math.ceil(self.fs* (padTimeBegin))))
 
@@ -766,6 +766,9 @@ class TransKun(torch.nn.Module):
 
         # the events of each segment with the time at which it begins
         segments = []
+
+        # the position embeddings are the same for all segments
+        posEmbedCache = {}
 
         startFrameIdx = math.floor(padTimeBegin*self.fs/self.hopSize)
         startPos = [startFrameIdx]* len(self.targetMIDIPitch)
@@ -776,6 +779,10 @@ class TransKun(torch.nn.Module):
 
         for i in range(0, nSample, stepSize):
             # t1 = time.time()
+
+            if i>0 and i>= audioEnd:
+                # nothing but the silence added after the audio
+                break
 
             j = min(i+ segmentSize, nSample)
             # print(i, j)
@@ -802,7 +809,7 @@ class TransKun(torch.nn.Module):
             else:
                 onsetBound = None
 
-            curEvents, lastP = self.transcribeFrames(curFrames.unsqueeze(0), forcedStartPos = startPos, velocityCriteron = "hamming", onsetBound= onsetBound, lastFrameIdx = lastFrameIdx)
+            curEvents, lastP = self.transcribeFrames(curFrames.unsqueeze(0), forcedStartPos = startPos, velocityCriteron = "hamming", onsetBound= onsetBound, lastFrameIdx = lastFrameIdx, posEmbedCache = posEmbedCache)
             curEvents = curEvents[0]
 
 

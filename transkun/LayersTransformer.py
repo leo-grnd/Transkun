@@ -182,7 +182,11 @@ class MultiHeadAttentionKernel(nn.Module):
         if self.kernel is not None:
             raise NotImplementedError
         else:
-            fetched = F.scaled_dot_product_attention(q,k,v)
+            if q.device.type == "cpu" and q.shape[:-2] == k.shape[:-2]:
+                # the fast implementation for the CPU only accepts a single batch dimension
+                fetched = F.scaled_dot_product_attention(*[_.flatten(0,-4) for _ in (q,k,v)]).reshape(q.shape)
+            else:
+                fetched = F.scaled_dot_product_attention(q,k,v)
 
         fetched = fetched.transpose(-2,-3).flatten(-2,-1)
 
@@ -573,7 +577,19 @@ class Backbone(nn.Module):
 
 
 
-    def forward(self, x, outputIndices):
+    def forward(self, x, outputIndices, posEmbedCache = None):
+        """
+        posEmbedCache -- a dictionary that keeps the position embeddings for the next calls. It must only be
+                         shared by calls with the same weights and the same outputIndices.
+        """
+        def posEmbedding(builder, *coords):
+            if posEmbedCache is None:
+                return builder(*coords)
+            key = (builder, *[len(_) for _ in coords])
+            if key not in posEmbedCache:
+                posEmbedCache[key] = builder(*coords)
+            return posEmbedCache[key]
+
         # it only saves memory for the backward pass, so it is useless without gradients
         if (self.useGradientCheckpoint or self.training) and torch.is_grad_enabled():
             checkpoint = partial(torch.utils.checkpoint.checkpoint, use_reentrant = False)
@@ -593,7 +609,7 @@ class Backbone(nn.Module):
 
         coord_F = torch.arange(x.shape[-1], device = x.device).float()
 
-        posEmbedInputConv = self.posEmbedBuilder(coord_F)
+        posEmbedInputConv = posEmbedding(self.posEmbedBuilder, coord_F)
         posEmbedInputConv = posEmbedInputConv.transpose(-1,-2).unsqueeze(-2)
 
 
@@ -617,9 +633,9 @@ class Backbone(nn.Module):
         outputIndices =  outputIndices.float()
 
 
-        posEmbed = self.posEmbedBuilderAttnTF(coord_T, coord_F)
+        posEmbed = posEmbedding(self.posEmbedBuilderAttnTF, coord_T, coord_F)
 
-        posEmbedTgt = self.posEmbedBuilderAttnTE(coord_T,  outputIndices)
+        posEmbedTgt = posEmbedding(self.posEmbedBuilderAttnTE, coord_T,  outputIndices)
 
         posEmbedTgt = posEmbedTgt.unsqueeze(0).repeat(h.shape[0], 1,1,1)
 

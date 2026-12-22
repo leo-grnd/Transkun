@@ -196,7 +196,7 @@ def test_transcribeFrames_uses_the_same_intervals_as_the_original_decoder(monkey
 
     # the original decoder is still used elsewhere, and gives the same notes
     model.scorer.lengthScaling = "other"
-    model.processFramesBatch = lambda frames: (type("Original", (), {"decode": lambda self, **k: expected})(), model.computeContext(frames))
+    model.processFramesBatch = lambda frames, cache: (type("Original", (), {"decode": lambda self, **k: expected})(), model.computeContext(frames))
     again, lastAgain = model.transcribeFrames(frames, forcedStartPos=starts)
     assert len(seen) == 1 and lastAgain == lastP
     assert [[str(n) for n in batch] for batch in again] == [[str(n) for n in batch] for batch in notes]

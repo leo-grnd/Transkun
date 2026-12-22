@@ -163,13 +163,18 @@ class MelSpectrum(nn.Module):
 
         spectrogram = self.spectrogramExtractor(frames)
 
-        spectrogram = (spectrogram).abs().pow(2)
+        # most of the frequencies are above f_max, leave them out of the following steps
+        used = self.freq2mels.any(dim = -1).nonzero()
+        begin, end = int(used[0]), int(used[-1])+1
+
+        spectrogram = spectrogram.transpose(-1,-2)[..., begin:end]
+        spectrogram = spectrogram.real.square() + spectrogram.imag.square()
 
         if self.toMono and len(spectrogram.shape)>=4:
             spectrogram = spectrogram.mean(dim = -4, keepdim = True)
 
 
-        mel = (spectrogram.transpose(-1,-2)@ self.freq2mels).transpose(-1,-2)
+        mel = (spectrogram@ self.freq2mels[begin:end]).transpose(-1,-2)
 
         if self.log:
             # with normalization
