@@ -481,7 +481,7 @@ class TransKun(torch.nn.Module):
         velocityBatch= torch.tensor(velocityBatch, dtype =torch.long, device = device)
 
         ofRefinedGTBatch = sum(ofRefinedGTBatch, [] )
-        ofRefinedGTBatch = torch.tensor(ofRefinedGTBatch, device = device, dtype = torch.float)
+        ofRefinedGTBatch = torch.tensor(ofRefinedGTBatch, device = device, dtype = torch.float).view(-1, 2)
         # compare p velocity with ofValue
 
 
@@ -531,6 +531,11 @@ class TransKun(torch.nn.Module):
 
                 ctx_a_all.append(ctx_a)
                 ctx_b_all.append(ctx_b)
+
+        if len(symIdx_all) == 0:
+            # no interval at all
+            empty = torch.zeros(0, dtype = torch.long, device = device)
+            return ctxBatch.new_zeros(0, ctxBatch.shape[-1]), ctxBatch.new_zeros(0, ctxBatch.shape[-1]), empty, empty
 
         ctx_a_all = torch.cat(ctx_a_all, dim = 0)
         ctx_b_all = torch.cat(ctx_b_all, dim = 0)

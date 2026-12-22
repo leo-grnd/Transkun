@@ -150,13 +150,15 @@ $ transkun input.mp3 output.mid
 
 ### Converting to the same sampling rate
 
-We assume the data contains only the same sampling rate 44100hz. Therefore for the maestro dataset it is necessary to perform sampling rate conversion to 44100hz for the last two years (2017 and 2018) .  
+We assume the data contains only the same sampling rate 44100hz. Therefore for the maestro dataset it is necessary to perform sampling rate conversion to 44100hz for the last two years (2017 and 2018) . The training script stops when a file has another sampling rate.
+
+The audio files have to be .wav files, mono or stereo, with samples of 8, 16, 24 or 32 bits, or in floating point.
 
 ### Generating metadata files
 
 Assuming all audio files have already been converted to the same sampling rate, we iterate the entire dataset to combine the groundtruth midi and metadata into a single file.
 
-The following script will generate train.pt, val.pt and test.pt
+The following script will generate train.pickle, val.pickle and test.pickle
 
 ```bash
 python3 -m transkun.createDatasetMaestro -h
@@ -172,7 +174,7 @@ optional arguments:
   --noPedalExtension  Do not perform pedal extension according to the sustain pedal
 ```
 
-This command will generate train.pt, dev.pt, test.pt in the outputPath.
+This command will generate train.pickle, val.pickle and test.pickle in the outputPath.
 
 ## Training
 
@@ -196,6 +198,18 @@ Then we call the training script.
 ```bash
 python3 -m transkun.train -h
 ```
+
+### Fine-tuning
+
+A new training can start from existing weights with `--initWeights`, with the model conf that was used for these weights. For example, for the checkpoint shipped with the code:
+
+```bash
+python3 -m transkun.train checkpoint/finetuned.pt --nProcess 1 \
+    --initWeights transkun/pretrained/2.0.pt --modelConf transkun/pretrained/2.0.conf \
+    --datasetPath DATASET --datasetMetaFile_train DATASET/train.pickle --datasetMetaFile_val DATASET/val.pickle
+```
+
+This checkpoint is trained without pedal extension, so the metadata should be generated with `--noPedalExtension`. The learning rate can be lowered with `--max_lr`. The result can be used with `transkun --weight checkpoint/finetuned.pt --conf transkun/pretrained/2.0.conf`.
 
 ## The Evaluation Module
 

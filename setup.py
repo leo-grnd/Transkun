@@ -18,7 +18,6 @@ requirements = [
 extraRequirements = {
 # transkun.train
 "train": [
-    "ncls",
     "tensorboard",
     "torch_optimizer",
     "sox",
