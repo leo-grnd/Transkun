@@ -45,6 +45,24 @@ Be cautious that the convention for the piano transcription task in previous wor
 
 **Colab Notebook** [Colab](https://colab.research.google.com/drive/1XuFNdYbcHBy3OyGCmtt2UGa2-PXjkJeo?usp=sharing)
 
+## December 2026 update
+
+Contributed by [leo-grnd](https://github.com/leo-grnd). The model and its weights are the same, but the code around them has been improved:
+
+* **Faster and lighter**: on a CPU, a transcription is 1.6 times faster and needs a third less memory.
+* **Better pedals**: a pedal that is held for a long time is no longer lost between two segments of the audio.
+* **Easier to install**: it works with recent versions of Python, needs fewer packages, and reads any audio format.
+* **Easier to use in other programs**: [from Python](#transcribing-from-python) with a single function, or [without PyTorch](#using-the-model-without-pytorch) through ONNX.
+
+| Ravel, Jeux d'eau (5 minutes), on a laptop CPU | Before | After |
+|---|---|---|
+| Time | 79.8 s | **50.0 s** |
+| Peak memory | 1.57 GB | **1.06 GB** |
+| Sustain pedal, onset F1 | 91.82 | **92.16** |
+| Note onset F1 | 98.35 | 98.35 |
+
+All the measurements, on 10 pieces, are in [Results.md](Results.md).
+
 ## Overview
 
 
