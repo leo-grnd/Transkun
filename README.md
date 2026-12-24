@@ -18,13 +18,21 @@ This repo contains code for following papers for transcribing expressive piano p
 pip3 install transkun
 ```
 
-Reading audio files requires [ffmpeg](https://ffmpeg.org), which has to be in the `PATH`. Any format that it supports can be transcribed: mp3, wav, flac, m4a, ogg...
+Reading audio files requires [ffmpeg](https://ffmpeg.org), which has to be in the `PATH`:
+
+| | |
+|---|---|
+| Windows | `winget install Gyan.FFmpeg` |
+| macOS | `brew install ffmpeg` |
+| Debian, Ubuntu | `sudo apt install ffmpeg` |
 
 The pip package provides a quick command for transcribing piano performance audio into midi:
 
 ```bash
 $ transkun input.mp3 output.mid
 ```
+
+The input can have any format supported by ffmpeg: mp3, wav, flac, m4a, ogg...
 
 with cuda:
 
@@ -62,7 +70,7 @@ This code includes an neural semi-CRF module that is optimized for the problem d
 Here is a minimal example for using this module:
 
 ```python
-import CRF
+from transkun import CRF
 import torch
 
 T = 200
@@ -71,10 +79,10 @@ NBatch = 4
 # representing the score for the interval [TBegin, TEnd]
 # dimensions: [TEnd, TBegin, NBatch]
 # only the lower triangular part is used
-score = ((torch.randn(T,  T, NBatch))).cuda()
+score = torch.randn(T,  T, NBatch)
 
 # representing the score for being not an interval, dimensions [TBegin, TBegin+1]
-noiseScore= ((torch.randn(T-1,  NBatch))).cuda()
+noiseScore= torch.randn(T-1,  NBatch)
 
 # a list of list of non-overlapping intervals
 intervals = [
@@ -115,7 +123,7 @@ options:
   --segmentHopSize SEGMENTHOPSIZE
                         The segment hopsize for processing the entire audio file (s), DEFAULT: the value defined in model conf
   --segmentSize SEGMENTSIZE
-                        The segment size for processing the entire audio file (s), DEFAULT: the value defined in model conf
+                        The segment size for processing the entire audio file (s), DEFAULT: the value defined in model conf. The model misses many notes when it is smaller
 
 ```
 
@@ -124,6 +132,30 @@ This script can also be used directly as the command line command 'transkun' if 
 ```bash
 $ transkun input.mp3 output.mid
 ```
+
+On a laptop CPU (Intel Core Ultra 5 135H), transcribing 2 minutes of music takes 20 seconds and less than 1 GB of memory.
+
+### Transcribing from Python
+
+```python
+from transkun.transcribe import loadModel, transcribeFile, writeMidi
+
+# load the model once, then use it for all the files. For cuda: loadModel(device="cuda")
+model = loadModel()
+
+def onProgress(done, total):
+    print("{} of {} segments".format(done, total))
+
+notes = transcribeFile("input.mp3", model, onProgress=onProgress)
+
+for note in notes:
+    # times are in seconds. A negative pitch is a pedal: -64 is the sustain pedal, -67 is the soft pedal
+    print(note.start, note.end, note.pitch, note.velocity)
+
+writeMidi(notes).write("output.mid")
+```
+
+`transcribeAudio(samples, samplingRate, model)` does the same for samples that are already in memory, as a numpy array of 32 bit floats with shape `[nSample, nChannel]`.
 
 ### Using the model without PyTorch
 
@@ -287,7 +319,34 @@ options:
 
 ![loading-ag-1328](./assets/exampleDev.png)
 
-### Citation
+## Development
+
+```bash
+pip3 install -e ".[test,train,onnx]"
+python3 -m pytest tests
+```
+
+The tests need neither audio files nor a GPU. The tests of the training and of the ONNX export are skipped when their packages are not installed.
+
+The scripts in `tools` are for checking the effect of a change on real recordings. Put audio files in `local/recordings`, and audio files with their groundtruth MIDI files in `local/scored`, with the same name. The folder `local` is ignored by git.
+
+```bash
+# before the change: save the transcriptions
+python3 tools/compare_reference.py --save
+
+# after the change: list the events that are different, in 3 excerpts of 30 s or in the whole files
+python3 tools/compare_reference.py --quick
+python3 tools/compare_reference.py --full
+
+# F1 scores of the saved transcriptions, then of those of the last comparison
+python3 tools/score.py
+python3 tools/score.py local/current
+
+# speed and memory. With several versions of the code, the first one is the baseline
+python3 tools/benchmark.py input.mp3 --package FOLDER_OF_THE_OLD_CODE .
+```
+
+## Citation
 
 If you find this repository helpful, please consider citing:
 

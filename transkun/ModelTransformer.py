@@ -3,6 +3,7 @@ import torch.nn.functional as F
 import torch.nn as nn
 import torch.utils.checkpoint
 import math
+import warnings
 from .Data import *
 from .Util import *
 import torch.distributed as dist
@@ -744,8 +745,11 @@ class TransKun(torch.nn.Module):
 
 
 
-    def transcribe(self, x, stepInSecond = None, segmentSizeInSecond = None, discardSecondHalf=False, mergeIncompleteEvent = True):
-
+    def transcribe(self, x, stepInSecond = None, segmentSizeInSecond = None, discardSecondHalf=False, mergeIncompleteEvent = True, onProgress = None):
+        """
+        x -- the audio, with shape [nSample, nChannel]
+        onProgress -- a function called with the number of segments that are done, and their total number
+        """
 
         if stepInSecond is None:
             stepInSecond = self.segmentHopSizeInSecond
@@ -755,6 +759,10 @@ class TransKun(torch.nn.Module):
         if not 0 < stepInSecond <= segmentSizeInSecond:
             raise ValueError("the segment hop size ({}s) must be positive and not larger than the segment size ({}s)".format(
                 stepInSecond, segmentSizeInSecond))
+
+        if segmentSizeInSecond < self.segmentSizeInSecond:
+            warnings.warn("the model has been trained with segments of {} s, it misses many notes with segments of {} s".format(
+                self.segmentSizeInSecond, segmentSizeInSecond))
 
         x= x.transpose(-1,-2)
 
@@ -782,12 +790,14 @@ class TransKun(torch.nn.Module):
         stepSize = math.ceil(stepInSecond*self.fs/self.hopSize)*self.hopSize
         segmentSize = math.ceil(segmentSizeInSecond*self.fs)
 
-        for i in range(0, nSample, stepSize):
-            # t1 = time.time()
+        # leave out the segments that only contain the silence added after the audio
+        begins = [i for i in range(0, nSample, stepSize) if i==0 or i<audioEnd]
 
-            if i>0 and i>= audioEnd:
-                # nothing but the silence added after the audio
-                break
+        if onProgress is not None:
+            onProgress(0, len(begins))
+
+        for i in begins:
+            # t1 = time.time()
 
             j = min(i+ segmentSize, nSample)
             # print(i, j)
@@ -833,6 +843,9 @@ class TransKun(torch.nn.Module):
 
 
             segments.append((beginTime, curEvents))
+
+            if onProgress is not None:
+                onProgress(len(segments), len(begins))
 
         eventsAll = joinSegments(segments, mergeIncompleteEvent)
 

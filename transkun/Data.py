@@ -202,14 +202,7 @@ def resolveOverlapping(note_events):
         # print("overlappingOnsetOffset", note_event)
 
     # remove all notes that has start == end
-    n1 = len(ex_note_events)
-    error_notes = [n for n in ex_note_events if not n.start<n.end]
     ex_note_events = [n for n in ex_note_events if n.start<n.end]
-    n2 = len(ex_note_events)
-    if n1!=n2:
-        print("!!!!!!!!!!!!!!!!!!!!!!!!!")
-        print(error_notes)
-
 
     validateNotes(ex_note_events)
     return ex_note_events

@@ -42,3 +42,9 @@ def test_overlapping_notes_of_a_pitch_are_cut():
     notes = resolveOverlapping([Note(0.0, 2.0, 60, 80), Note(1.0, 3.0, 60, 90), Note(0.5, 2.5, 61, 70)])
     validateNotes(notes)
     assert [(n.start, n.end, n.pitch) for n in notes] == [(0.0, 1.0, 60), (0.5, 2.5, 61), (1.0, 3.0, 60)]
+
+
+def test_notes_without_duration_are_removed_silently(capsys):
+    notes = resolveOverlapping([Note(1.0, 2.0, 60, 80), Note(1.0, 1.5, 60, 90), Note(3.0, 3.0, 61, 70)])
+    assert [(n.start, n.end, n.pitch) for n in notes] == [(1.0, 2.0, 60)]
+    assert capsys.readouterr().out == ""
