@@ -125,6 +125,10 @@ This script can also be used directly as the command line command 'transkun' if 
 $ transkun input.mp3 output.mid
 ```
 
+### Using the model without PyTorch
+
+The model can be exported to ONNX, for using it in other languages or with other runtimes. See [docs/ONNX.md](docs/ONNX.md).
+
 ## Model Cards
 
 |                  |Dataset                   |Activation|      |      |Note Onset|      |      |Note Onset+Offset|      |      |Note Onset+Offset+ vel.|      |      |pedal activation|      |      |pedal onset|      |      |pedal onset+offset|      |      |

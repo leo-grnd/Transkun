@@ -28,6 +28,12 @@ extraRequirements = {
     "matplotlib",
     "seaborn"
     ],
+# transkun.exportOnnx and tools/transcribe_onnx.py
+"onnx": [
+    "onnx",
+    "onnxruntime",
+    "onnxscript"
+    ],
 # tests/ and tools/
 "test": [
     "pytest",
