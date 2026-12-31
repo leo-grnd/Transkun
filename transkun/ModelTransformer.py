@@ -10,7 +10,9 @@ import torch.distributed as dist
 from .Evaluation import *
 from .LayersTransformer import *
 from .Stitching import joinSegments
+from .DoubtfulEnds import findMissingFrames, lengthenDoubtfulNotes
 from collections import defaultdict
+from functools import partial
 
 
 from . import CRF
@@ -548,7 +550,7 @@ class TransKun(torch.nn.Module):
 
 
 
-    def transcribeFrames(self,framesBatch, forcedStartPos= None, velocityCriteron = "hamming", onsetBound = None, lastFrameIdx = None, posEmbedCache = None):
+    def transcribeFrames(self,framesBatch, forcedStartPos= None, velocityCriteron = "hamming", onsetBound = None, lastFrameIdx = None, posEmbedCache = None, findLikelyEnds = False):
         device = framesBatch.device
         nBatch=  framesBatch.shape[0]
         nSymbols = len(self.targetMIDIPitch)
@@ -563,26 +565,40 @@ class TransKun(torch.nn.Module):
             ctxBatch = self.computeContext(framesBatch, posEmbedCache)
             q, k, diag = [_.flatten(0,1) for _ in self.scorer.project(ctxBatch)]
             path = CRF.decodeInnerProduct(q, k, diag.squeeze(-1), forcedStartPos = forcedStartPos)
+
+            def getScores(idx, begin, last):
+                return (q[idx, begin+1:last+1]@k[idx, begin])*torch.arange(1, last-begin+1)
         else:
             crfBatch, ctxBatch = self.processFramesBatch(framesBatch, posEmbedCache)
             path = crfBatch.decode(forcedStartPos = forcedStartPos, forward=False)
 
+            def getScores(idx, begin, last):
+                return crfBatch.score[begin+1:last+1, begin, idx].cpu()
+
         assert(nSymbols*nBatch == len(path))
+
+        missingFrames = None
+        if findLikelyEnds:
+            # not for the pedals, whose pitch is negative
+            missingFrames = [findMissingFrames(track, partial(getScores, idx), nFrame-1)
+                             if self.targetMIDIPitch[idx%nSymbols]>0 else [0]*len(track)
+                             for idx, track in enumerate(path)]
 
         # also get the last position for each path for forced decoding
         if onsetBound is not None:
             path = [[e for e in _ if e[0]<onsetBound] for _ in path]
 
-        return self.describeIntervals(ctxBatch, path, velocityCriteron, lastFrameIdx)
+        return self.describeIntervals(ctxBatch, path, velocityCriteron, lastFrameIdx, missingFrames)
 
 
-    def describeIntervals(self, ctxBatch, path, velocityCriteron = "hamming", lastFrameIdx = None):
+    def describeIntervals(self, ctxBatch, path, velocityCriteron = "hamming", lastFrameIdx = None, missingFrames = None):
         """
         Predict the attributes of the decoded intervals.
 
         ctxBatch -- the output of computeContext
         path -- the intervals of each track, as a list of (begin, end) in frames
         lastFrameIdx -- the frame from which an interval is considered as unfinished
+        missingFrames -- for each interval of each track, the result of findMissingFrames. The notes then have a likelyEnd
 
         returns the notes of each element of the batch, and the last position of each track for forced decoding
         """
@@ -740,7 +756,9 @@ class TransKun(torch.nn.Module):
                          velocity = curVelocity,
                          hasOnset = hasOnset,
                          hasOffset = hasOffset)
-                    
+                    if missingFrames is not None and missingFrames[idx*nSymbols+j][k]>0:
+                        curNote.likelyEnd = end+missingFrames[idx*nSymbols+j][k]*frameDur
+
                     notes[idx].append(curNote)
 
                     if hasOffset:
@@ -759,10 +777,11 @@ class TransKun(torch.nn.Module):
 
 
 
-    def transcribe(self, x, stepInSecond = None, segmentSizeInSecond = None, discardSecondHalf=False, mergeIncompleteEvent = True, onProgress = None):
+    def transcribe(self, x, stepInSecond = None, segmentSizeInSecond = None, discardSecondHalf=False, mergeIncompleteEvent = True, onProgress = None, lengthenShortNotes = False):
         """
         x -- the audio, with shape [nSample, nChannel]
         onProgress -- a function called with the number of segments that are done, and their total number
+        lengthenShortNotes -- correct the notes that are probably too short, most of them played with the pedal
         """
 
         if stepInSecond is None:
@@ -838,7 +857,7 @@ class TransKun(torch.nn.Module):
             else:
                 onsetBound = None
 
-            curEvents, lastP = self.transcribeFrames(curFrames.unsqueeze(0), forcedStartPos = startPos, velocityCriteron = "hamming", onsetBound= onsetBound, lastFrameIdx = lastFrameIdx, posEmbedCache = posEmbedCache)
+            curEvents, lastP = self.transcribeFrames(curFrames.unsqueeze(0), forcedStartPos = startPos, velocityCriteron = "hamming", onsetBound= onsetBound, lastFrameIdx = lastFrameIdx, posEmbedCache = posEmbedCache, findLikelyEnds = lengthenShortNotes)
             curEvents = curEvents[0]
 
 
@@ -853,6 +872,8 @@ class TransKun(torch.nn.Module):
 
                 e.start = max(e.start, 0)
                 e.end = max(e.end, e.start)
+                if e.likelyEnd is not None:
+                    e.likelyEnd += beginTime
                 # print(e.start, e.end, e.pitch, e.hasOnset, e.hasOffset)
 
 
@@ -862,6 +883,9 @@ class TransKun(torch.nn.Module):
                 onProgress(len(segments), len(begins))
 
         eventsAll = joinSegments(segments, mergeIncompleteEvent)
+
+        if lengthenShortNotes:
+            lengthenDoubtfulNotes(eventsAll)
 
         eventsAll = resolveOverlapping(eventsAll)
 

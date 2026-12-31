@@ -80,8 +80,10 @@ def packNote(n):
     return [float(n.start), float(n.end), int(n.pitch), int(n.velocity), bool(n.hasOnset), bool(n.hasOffset)]
 
 
-def transcribe(model, audio):
+def transcribe(model, audio, **options):
     """
+    options -- the arguments of model.transcribe
+
     returns {"segments": events of each segment before they are joined,
              "events": the final result}
     """
@@ -96,7 +98,7 @@ def transcribe(model, audio):
 
     model.transcribeFrames = record
     try:
-        events = [packNote(n) for n in model.transcribe(audio)]
+        events = [packNote(n) for n in model.transcribe(audio, **options)]
     finally:
         model.transcribeFrames = original
     return {"segments": segments, "events": events}

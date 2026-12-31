@@ -128,7 +128,7 @@ decoded = crf.decode(forcedStartPos = [4]*NBatch)
 ```bash
 python3 -m transkun.transcribe -h
 
-usage: transcribe.py [-h] [--weight WEIGHT] [--conf CONF] [--device [DEVICE]] [--segmentHopSize SEGMENTHOPSIZE] [--segmentSize SEGMENTSIZE] audioPath outPath
+usage: transcribe.py [-h] [--weight WEIGHT] [--conf CONF] [--device [DEVICE]] [--segmentHopSize SEGMENTHOPSIZE] [--segmentSize SEGMENTSIZE] [--lengthenShortNotes] audioPath outPath
 
 positional arguments:
   audioPath             path to the input audio file
@@ -143,6 +143,7 @@ options:
                         The segment hopsize for processing the entire audio file (s), DEFAULT: the value defined in model conf
   --segmentSize SEGMENTSIZE
                         The segment size for processing the entire audio file (s), DEFAULT: the value defined in model conf. The model misses many notes when it is smaller
+  --lengthenShortNotes  Correct the notes that are probably too short: with the pedal or behind other instruments, the end of a note is hard to hear
 
 ```
 
@@ -153,6 +154,16 @@ $ transkun input.mp3 output.mid
 ```
 
 On a laptop CPU (Intel Core Ultra 5 135H), transcribing 2 minutes of music takes 20 seconds and less than 1 GB of memory.
+
+### Notes that are too short
+
+With the sustain pedal, or behind other instruments, the moment when a key is released is hard to hear, and some notes are found much too short. The model gives a score to every possible end of a note, so it knows when it hesitates. With `--lengthenShortNotes`, the notes that have at least a 20% chance of being twice as long get their median end instead, without going up to the next note played near them:
+
+```bash
+$ transkun input.mp3 output.mid --lengthenShortNotes
+```
+
+The beginnings, the velocities and the pedals do not change. On 10 concert recordings, it removes nearly a quarter of the notes that are much too short. It is not the default, because it does not help for every kind of playing: see [Results.md](Results.md#notes-that-are-too-short).
 
 ### Transcribing from Python
 

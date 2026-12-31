@@ -18,6 +18,9 @@ import csv
 
 # a local definition of the midi note object
 class Note:
+    # the end that is as likely to be too late as too early, for a note that is probably longer than it has been found
+    likelyEnd = None
+
     def __init__(self, start, end, pitch, velocity, hasOnset=True, hasOffset=True):
         self.start = start
         self.end = end

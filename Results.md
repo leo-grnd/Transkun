@@ -59,6 +59,23 @@ These are F1 scores in %, computed by [tools/score.py](tools/score.py). An onset
 
 These scores should not be compared with the [model cards](README.md#model-cards): there are 10 pieces instead of 50, and they come from MP3 files instead of the original recordings.
 
+## Notes that are too short
+
+`--lengthenShortNotes` corrects the ends that the model finds doubtful. This table counts, among the notes found at the right time, those that last less than half of their real length ("too short") and those that last more than twice this length ("too long"). Differences under 80 ms are not counted. "Closer" is the share of the corrected notes whose end is closer to the real one than before.
+
+| | Too short | Too long | Note onset + offset, F1 | Corrected notes | Closer |
+|---|---|---|---|---|---|
+| 10 concert recordings, the same as above | 5.9 → **4.5 %** | 6.7 → 7.2 % | 70.9 → 70.6 | 8 % | 62 % |
+| Piano of 18 songs, separated from the other instruments | 20.1 → **18.9 %** | 6.7 → 6.9 % | 47.6 → 47.8 | 6 % | 87 % |
+| 3 practice sessions | 9.9 → **7.1 %** | 17.3 → 21.6 % | 59.9 → 56.6 | 12 % | 46 % |
+
+- **The beginnings, the velocities and the pedals are the same.**
+- **It helps most with songs**, where the other instruments hide the end of the notes.
+- **It is not good for the practice sessions**, whose players often leave the keys early while the pedal holds the sound. This is why it is an option.
+- **Other recordings can give a smaller gain**, because the settings have been chosen with these ones.
+
+The songs are passages of one minute of [Slakh2100](http://www.slakh.com), whose notes are known. Their piano was extracted from the mix before the transcription.
+
 ## Live mode
 
 `transkunLive` transcribes the music while it is being played, see [docs/LIVE.md](docs/LIVE.md). It is compared here with the normal mode, which receives the whole recording.
@@ -125,10 +142,11 @@ The following conditions are simulated with 5 of the studio recordings, without 
 | `transkunEval` with its default options | stops with an error | works |
 | Training with a single process | stops with an error | works, tested on the CPU only |
 | Fine-tuning from existing weights | | `--initWeights` |
+| Notes that are probably too short | | corrected with `--lengthenShortNotes` |
 | Use from Python | | `transcribeFile()` |
 | Live transcription | | `transkunLive`, `LiveTranscriber` |
 | Use without PyTorch | | [export to ONNX](docs/ONNX.md), with the same events |
-| Automatic tests | none | 289 |
+| Automatic tests | none | 307 |
 
 ## What has not been measured
 
@@ -155,6 +173,10 @@ python3 tools/score.py
 # accuracy after the update. The differences listed by the first command are those of the pedals
 python3 tools/compare_reference.py --full --audio local/scored
 python3 tools/score.py local/current
+
+# notes that are too short. The differences listed by the first command are the corrected notes
+python3 tools/compare_reference.py --full --audio local/scored --lengthenShortNotes --output local/longer
+python3 tools/score.py local/longer
 
 # live mode: the accuracy, then the delays, with nothing else running on the computer
 python3 tools/benchmark_live.py local/scored

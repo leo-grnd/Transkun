@@ -31,6 +31,7 @@ def joinSegments(segments, mergeIncompleteEvent = True):
                 # the rest of the last event, or of a previous one if it ends before the last one starts
                 if e.end > last.start:
                     last.end = e.end
+                    last.likelyEnd = None
                     last.hasOffset = e.hasOffset
 
             elif e.pitch < 0 and not last.hasOffset and last.start < beginTime:

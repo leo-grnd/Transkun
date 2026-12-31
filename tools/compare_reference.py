@@ -4,6 +4,7 @@ Check that a change of the code does not change the transcription.
     python tools/compare_reference.py --save --package <folder of the old code>
     python tools/compare_reference.py --quick
     python tools/compare_reference.py --full
+    python tools/compare_reference.py --full --lengthenShortNotes     # the differences are the corrected notes
 
 Results are compared at two levels: the events of each segment (what the model
 and the decoder give), and the final events (after the segments are joined).
@@ -77,6 +78,7 @@ def main():
     parser.add_argument("--save", action="store_true", help="write the reference instead of comparing with it")
     parser.add_argument("--quick", action="store_true", help="only a few excerpts")
     parser.add_argument("--full", action="store_true", help="only the whole files")
+    parser.add_argument("--lengthenShortNotes", action="store_true", help="correct the notes that are probably too short")
     parser.add_argument("--tolerance", type=float, default=0.0005, help="in seconds, DEFAULT: 0.0005")
     parser.add_argument("--show", type=int, default=5, help="number of differences printed for each file")
     args = parser.parse_args()
@@ -93,13 +95,15 @@ def main():
         jobs += [("full", p, 0, None) for p in files]
 
     model = common.loadModel(args.package)
+    # not given otherwise, because the older versions do not have it
+    options = {"lengthenShortNotes": True} if args.lengthenShortNotes else {}
     target = args.reference if args.save else args.output
     failed = 0
 
     for kind, path, start, duration in jobs:
         name = "{}/{}.json".format(kind, path.stem)
         t1 = time.time()
-        result = common.transcribe(model, common.readAudio(path, model.fs, start, duration))
+        result = common.transcribe(model, common.readAudio(path, model.fs, start, duration), **options)
         elapsed = time.time()-t1
         common.save(target/name, result)
 

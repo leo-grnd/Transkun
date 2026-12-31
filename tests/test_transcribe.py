@@ -12,7 +12,7 @@ import pytest
 import torch
 from scipy.io import wavfile
 
-from transkun import Model_ablation, ModelTransformer
+from transkun import Model_ablation, ModelTransformer, transcribe
 from transkun.transcribe import loadModel, transcribeAudio, transcribeFile, writeMidi
 
 pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -82,6 +82,26 @@ def test_command_gives_the_same_notes(files):
     a, b = [pretty_midi.PrettyMIDI(str(files/name)).instruments[0] for name in ("output.mid", "expected.mid")]
     assert [str(n) for n in a.notes] == [str(n) for n in b.notes] and len(a.notes) > 100
     assert [str(c) for c in a.control_changes] == [str(c) for c in b.control_changes]
+
+
+def test_command_with_the_correction_of_short_notes(files, monkeypatch):
+    output = files/"longer.mid"
+    options = ["--weight", files/"model.pt", "--conf", files/"model.conf", "--lengthenShortNotes"]
+    monkeypatch.setattr(sys, "argv", ["transkun", *map(str, [files/"input.wav", output, *options])])
+    transcribe.main()
+    ends = [n.end for n in pretty_midi.PrettyMIDI(str(output)).instruments[0].notes]
+
+    writeMidi(transcribeFile(files/"input.wav", load(files), lengthenShortNotes=True)).write(str(files/"expected.mid"))
+    assert ends == [n.end for n in pretty_midi.PrettyMIDI(str(files/"expected.mid")).instruments[0].notes]
+    writeMidi(transcribeFile(files/"input.wav", load(files))).write(str(files/"usual.mid"))
+    assert ends != [n.end for n in pretty_midi.PrettyMIDI(str(files/"usual.mid")).instruments[0].notes]
+
+
+def test_the_first_version_of_the_model_can_not_correct_short_notes(files, monkeypatch):
+    monkeypatch.setattr(transcribe, "loadModel", lambda *args: Model_ablation.TransKun(Model_ablation.ModelConfig()))
+    monkeypatch.setattr(sys, "argv", ["transkun", str(files/"input.wav"), str(files/"v1.mid"), "--lengthenShortNotes"])
+    with pytest.raises(SystemExit, match="second version of the model"):
+        transcribe.main()
 
 
 def test_the_default_model_is_the_one_shipped_with_the_code():

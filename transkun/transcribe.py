@@ -1,4 +1,5 @@
 import argparse
+import inspect
 import json
 import os
 import subprocess
@@ -120,6 +121,7 @@ def transcribeFile(path, model = None, **options):
     model -- a model returned by loadModel(). Give it when there are several files, otherwise it is loaded each time
     options -- the arguments of model.transcribe, for example:
         onProgress -- a function called with the number of segments that are done, and their total number
+        lengthenShortNotes -- True to correct the notes that are probably too short, most of them played with the pedal
 
     returns a list of notes, sorted by time. Each note has a start and an end in second, a pitch and a velocity.
     The notes with a negative pitch are pedals: -64 is the sustain pedal, and -67 is the soft pedal.
@@ -139,6 +141,7 @@ def main():
     argumentParser.add_argument("--device", default = "cpu", nargs= "?", help = " The device used to perform the most computations (optional), DEFAULT: cpu")
     argumentParser.add_argument("--segmentHopSize", type=float, required=False, help = " The segment hopsize for processing the entire audio file (s), DEFAULT: the value defined in model conf")
     argumentParser.add_argument("--segmentSize", type=float, required=False, help = " The segment size for processing the entire audio file (s), DEFAULT: the value defined in model conf. The model misses many notes when it is smaller")
+    argumentParser.add_argument("--lengthenShortNotes", action="store_true", help = " Correct the notes that are probably too short: with the pedal or behind other instruments, the end of a note is hard to hear")
 
     args = argumentParser.parse_args()
 
@@ -158,6 +161,11 @@ def main():
     # options that are not given are left to the model, which knows its own defaults
     segmentOptions = {"stepInSecond": args.segmentHopSize, "segmentSizeInSecond": args.segmentSize}
     segmentOptions = {k: v for k, v in segmentOptions.items() if v is not None}
+
+    if args.lengthenShortNotes:
+        if "lengthenShortNotes" not in inspect.signature(model.transcribe).parameters:
+            sys.exit("transkun: --lengthenShortNotes needs the second version of the model")
+        segmentOptions["lengthenShortNotes"] = True
 
     # shown on the standard error, and only in a terminal
     with tqdm(disable = None, unit = "segment") as bar:
